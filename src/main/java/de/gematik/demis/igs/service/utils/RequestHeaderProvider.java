@@ -42,7 +42,7 @@ import org.springframework.web.context.annotation.RequestScope;
 @RequestScope
 public class RequestHeaderProvider {
   protected static final String HEADER_FHIR_API_VERSION_LEGACY = "x-fhir-api-version";
-  protected static final String HEADER_FHIR_PACKAGE_VERSION = "x-fhir-package-version";
+  public static final String HEADER_FHIR_PACKAGE_VERSION = "x-fhir-package-version";
   protected static final String HEADER_FHIR_PROFILE_LEGACY = "x-fhir-profile";
   protected static final String HEADER_FHIR_PACKAGE = "x-fhir-package";
 

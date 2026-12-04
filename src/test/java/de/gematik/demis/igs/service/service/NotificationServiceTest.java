@@ -31,10 +31,9 @@ import static de.gematik.demis.igs.service.parser.FhirParser.serializeResource;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import de.gematik.demis.igs.service.exception.ErrorCode;
@@ -44,11 +43,14 @@ import de.gematik.demis.igs.service.service.fhir.FhirBundleOperationService;
 import de.gematik.demis.igs.service.service.fhirstorage.FhirStorageService;
 import de.gematik.demis.igs.service.service.igs.IgsTransactionIdGeneratorService;
 import de.gematik.demis.igs.service.service.validation.NotificationValidatorService;
+import de.gematik.demis.service.base.fhir.cleanup.ExtensionCleanupService;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Consumer;
 import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.CanonicalType;
 import org.hl7.fhir.r4.model.Identifier;
+import org.hl7.fhir.r4.model.OperationOutcome;
 import org.hl7.fhir.r4.model.Parameters;
 import org.hl7.fhir.r4.model.Parameters.ParametersParameterComponent;
 import org.junit.jupiter.api.BeforeEach;
@@ -56,6 +58,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
+import org.mockito.InOrder;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.MediaType;
 import util.BaseUtil;
@@ -63,60 +68,60 @@ import util.BaseUtil;
 @ExtendWith(MockitoExtension.class)
 class NotificationServiceTest {
 
-  private static final String token = "token";
-  private final MediaType mediaType = MediaType.APPLICATION_XML;
+  private static final String TOKEN = "token";
   private static final String TEST_TRANSACTION_ID = "TEST_TRANSACTION_ID";
+  private static final MediaType MEDIA_TYPE = MediaType.APPLICATION_XML;
   private final BaseUtil testUtil = new BaseUtil();
-  public final String DEFAULT_BUNDLE = testUtil.getDefaultBundleAsString();
-  private final FhirBundleOperationService fhirBundleOperationService =
-      mock(FhirBundleOperationService.class);
-  private final IgsTransactionIdGeneratorService igsTransactionIdGeneratorService =
-      mock(IgsTransactionIdGeneratorService.class);
-  private final FhirStorageService fhirStorageService = mock(FhirStorageService.class);
-  private final ContextEnrichmentService contextEnrichmentService =
-      mock(ContextEnrichmentService.class);
-  private final NotificationValidatorService notificationValidatorService =
-      mock(NotificationValidatorService.class);
-  private final NotificationService service =
-      new NotificationService(
-          notificationValidatorService,
-          fhirBundleOperationService,
-          igsTransactionIdGeneratorService,
-          fhirStorageService,
-          contextEnrichmentService);
-  @Captor ArgumentCaptor<Bundle> bundleCaptor;
+  private final Bundle parsedBundle = testUtil.getDefaultBundle();
+  private final OperationOutcome validationOutcome = new OperationOutcome();
+  private final String DEFAULT_BUNDLE = testUtil.getDefaultBundleAsString();
+
+  @Mock private FhirBundleOperationService fhirBundleOperationService;
+  @Mock private IgsTransactionIdGeneratorService igsTransactionIdGeneratorService;
+  @Mock private FhirStorageService fhirStorageService;
+  @Mock private ContextEnrichmentService contextEnrichmentService;
+  @Mock private NotificationValidatorService notificationValidatorService;
+  @Mock private ExtensionCleanupService extensionCleanupService;
+  @InjectMocks private NotificationService underTest;
+  @Captor private ArgumentCaptor<Bundle> bundleCaptor;
 
   @BeforeEach
   void setUp() {
-    lenient()
-        .when(fhirBundleOperationService.parseBundleFromNotification(DEFAULT_BUNDLE, mediaType))
-        .thenReturn(testUtil.getDefaultBundle());
-    lenient()
-        .when(igsTransactionIdGeneratorService.generateTransactionId(any()))
+    underTest.setFeatureFlagDeleteUnexpectedExtensionsEnabled(true);
+    underTest.init();
+  }
+
+  /** Stubs everything {@code process} needs up to the point where the response is built. */
+  private void stubProcessingUpToResponse() {
+    when(notificationValidatorService.validateFhir(DEFAULT_BUNDLE, MEDIA_TYPE))
+        .thenReturn(validationOutcome);
+    when(fhirBundleOperationService.parseBundleFromNotification(DEFAULT_BUNDLE, MEDIA_TYPE))
+        .thenReturn(parsedBundle);
+    when(igsTransactionIdGeneratorService.generateTransactionId(any()))
         .thenReturn(TEST_TRANSACTION_ID);
-    lenient()
-        .when(fhirBundleOperationService.getSpecimen(any()))
-        .thenReturn(Optional.of(testUtil.defaultSpecimen()));
-    lenient()
-        .when(fhirBundleOperationService.getDiagnosticReport(any()))
-        .thenReturn(Optional.of(testUtil.defaultDiagnosticReport()));
-    lenient()
-        .when(fhirBundleOperationService.determineNotifierFacility(any()))
-        .thenReturn(Optional.of(testUtil.defaultOrganization()));
-    lenient()
-        .when(fhirBundleOperationService.getMolecularSequence(any()))
-        .thenReturn(Optional.of(testUtil.defaultMolecularSequence()));
-    lenient()
-        .when(fhirBundleOperationService.getRelatesToComponentFromComposition(any()))
+  }
+
+  private void stubRelatesToComponent() {
+    when(fhirBundleOperationService.getRelatesToComponentFromComposition(any()))
         .thenReturn(testUtil.defaultRelatesToComponent());
-    service.init();
+  }
+
+  private void stubMolecularSequence() {
+    when(fhirBundleOperationService.getMolecularSequence(any()))
+        .thenReturn(Optional.of(testUtil.defaultMolecularSequence()));
+  }
+
+  private void stubSuccessfulProcessing() {
+    stubProcessingUpToResponse();
+    stubRelatesToComponent();
+    stubMolecularSequence();
   }
 
   @Test
   void shouldSetDeliveredTransactionIdToCorrectIdentifier() {
-    when(fhirBundleOperationService.determineNotifierFacility(any())).thenReturn(Optional.empty());
+    stubSuccessfulProcessing();
 
-    Parameters response = service.process(DEFAULT_BUNDLE, mediaType, token);
+    Parameters response = underTest.process(DEFAULT_BUNDLE, MEDIA_TYPE, TOKEN);
 
     Optional<ParametersParameterComponent> transactionId =
         response.getParameter().stream()
@@ -129,31 +134,129 @@ class NotificationServiceTest {
 
   @Test
   void shouldThrowIgsServiceExceptionIfRelatesToComponentMissingInBundle() {
+    stubProcessingUpToResponse();
     when(fhirBundleOperationService.getRelatesToComponentFromComposition(any()))
         .thenThrow(new IgsServiceException(ErrorCode.MISSING_RESOURCE, "No Composition found"));
     assertThrows(
-        IgsServiceException.class, () -> service.process(DEFAULT_BUNDLE, mediaType, token));
+        IgsServiceException.class, () -> underTest.process(DEFAULT_BUNDLE, MEDIA_TYPE, TOKEN));
   }
 
   @Test
   void shouldThrowIgsServiceExceptionIfMolecularSequenceIsMissingInBundle() {
+    stubProcessingUpToResponse();
+    stubRelatesToComponent();
     when(fhirBundleOperationService.getMolecularSequence(any())).thenReturn(Optional.empty());
     assertThrows(
-        IgsServiceException.class, () -> service.process(DEFAULT_BUNDLE, mediaType, token));
+        IgsServiceException.class, () -> underTest.process(DEFAULT_BUNDLE, MEDIA_TYPE, TOKEN));
   }
 
   @Test
   void shouldThrowIgsServiceExceptionIfProfileNotSetCorrectly() {
     Bundle bundle = testUtil.getDefaultBundle();
     bundle.getMeta().setProfile(List.of(new CanonicalType("This_is_a_wrong_profile")));
-    String changedBundle = serializeResource(bundle, mediaType);
-    assertThrows(IgsServiceException.class, () -> service.process(changedBundle, mediaType, token));
+    String changedBundle = serializeResource(bundle, MEDIA_TYPE);
+    assertThrows(
+        IgsServiceException.class, () -> underTest.process(changedBundle, MEDIA_TYPE, TOKEN));
   }
 
   @Test
-  void shouldCallEnrichment() {
-    service.process(DEFAULT_BUNDLE, mediaType, token);
-    verify(fhirBundleOperationService, times(1)).enrichNotification(bundleCaptor.capture());
-    assertThat(bundleCaptor.getValue().getId()).isEqualTo(testUtil.getDefaultBundle().getId());
+  void shouldProcessBundle() {
+    stubSuccessfulProcessing();
+
+    underTest.process(DEFAULT_BUNDLE, MEDIA_TYPE, TOKEN);
+
+    verify(extensionCleanupService).cleanupUnexpectedExtensions(parsedBundle, validationOutcome);
+    verify(fhirBundleOperationService).enrichNotification(parsedBundle);
+    verify(contextEnrichmentService).enrichBundleWithContextInformation(parsedBundle, TOKEN);
+    verify(fhirBundleOperationService)
+        .enrichBundleWithTransactionId(parsedBundle, TEST_TRANSACTION_ID);
+  }
+
+  @Test
+  void shouldNotDeleteUnexpectedExtensionsIfFFisFalse() {
+    stubSuccessfulProcessing();
+
+    underTest.setFeatureFlagDeleteUnexpectedExtensionsEnabled(false);
+    underTest.process(DEFAULT_BUNDLE, MEDIA_TYPE, TOKEN);
+
+    verifyNoInteractions(extensionCleanupService);
+  }
+
+  @Test
+  void shouldValidateBeforeParsingAndReturnValidationOutcome() {
+    stubSuccessfulProcessing();
+
+    final Parameters response = underTest.process(DEFAULT_BUNDLE, MEDIA_TYPE, TOKEN);
+
+    final InOrder order = inOrder(notificationValidatorService, fhirBundleOperationService);
+    order.verify(notificationValidatorService).validateFhir(DEFAULT_BUNDLE, MEDIA_TYPE);
+    order
+        .verify(fhirBundleOperationService)
+        .parseBundleFromNotification(DEFAULT_BUNDLE, MEDIA_TYPE);
+    assertThat(response.getParameter())
+        .map(Parameters.ParametersParameterComponent::getResource)
+        .filteredOn(OperationOutcome.class::isInstance)
+        .singleElement()
+        .isSameAs(validationOutcome);
+  }
+
+  @Test
+  void shouldSendProcessedBundleToFhirStorage() {
+    stubSuccessfulProcessing();
+
+    underTest.process(DEFAULT_BUNDLE, MEDIA_TYPE, TOKEN);
+
+    verify(fhirStorageService).sendNotificationToFhirStorage(bundleCaptor.capture());
+    assertThat(bundleCaptor.getValue()).isSameAs(parsedBundle);
+  }
+
+  @Test
+  void shouldStoreBundleOnlyAfterAllEdits() {
+    stubSuccessfulProcessing();
+
+    underTest.process(DEFAULT_BUNDLE, MEDIA_TYPE, TOKEN);
+
+    // the order among the enrichments is irrelevant, but each must happen before storage
+    verifyCalledBeforeStorage(
+        extensionCleanupService,
+        mock -> mock.cleanupUnexpectedExtensions(parsedBundle, validationOutcome));
+    verifyCalledBeforeStorage(
+        fhirBundleOperationService, mock -> mock.enrichNotification(parsedBundle));
+    verifyCalledBeforeStorage(
+        contextEnrichmentService,
+        mock -> mock.enrichBundleWithContextInformation(parsedBundle, TOKEN));
+    verifyCalledBeforeStorage(
+        fhirBundleOperationService,
+        mock -> mock.enrichBundleWithTransactionId(parsedBundle, TEST_TRANSACTION_ID));
+  }
+
+  @Test
+  void shouldCleanupUnexpectedExtensionsBeforeAllOtherEdits() {
+    stubSuccessfulProcessing();
+
+    underTest.process(DEFAULT_BUNDLE, MEDIA_TYPE, TOKEN);
+
+    verifyCleanupCalledBefore(
+        fhirBundleOperationService, mock -> mock.enrichNotification(parsedBundle));
+    verifyCleanupCalledBefore(
+        contextEnrichmentService,
+        mock -> mock.enrichBundleWithContextInformation(parsedBundle, TOKEN));
+    verifyCleanupCalledBefore(
+        fhirBundleOperationService,
+        mock -> mock.enrichBundleWithTransactionId(parsedBundle, TEST_TRANSACTION_ID));
+  }
+
+  private <T> void verifyCleanupCalledBefore(final T mock, final Consumer<T> call) {
+    final InOrder order = inOrder(extensionCleanupService, mock);
+    order
+        .verify(extensionCleanupService)
+        .cleanupUnexpectedExtensions(parsedBundle, validationOutcome);
+    call.accept(order.verify(mock));
+  }
+
+  private <T> void verifyCalledBeforeStorage(final T mock, final Consumer<T> call) {
+    final InOrder order = inOrder(mock, fhirStorageService);
+    call.accept(order.verify(mock));
+    order.verify(fhirStorageService).sendNotificationToFhirStorage(parsedBundle);
   }
 }

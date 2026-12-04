@@ -30,20 +30,13 @@ package de.gematik.demis.igs.service.parser;
 import ca.uhn.fhir.context.FhirContext;
 import de.gematik.demis.fhirparserlibrary.FhirParser;
 import de.gematik.demis.service.base.apidoc.EnableDefaultApiSpecConfig;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.context.annotation.RequestScope;
 
 @Configuration
-@Slf4j
 @EnableDefaultApiSpecConfig
 public class FhirConfiguration {
-  @Bean
-  public FhirContext fhirContext() {
-    log.debug("creating r4 context");
-    return FhirContext.forR4Cached();
-  }
 
   @Bean
   @RequestScope

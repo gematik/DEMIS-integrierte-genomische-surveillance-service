@@ -84,25 +84,28 @@ import util.BaseUtil;
 @ExtendWith(MockitoExtension.class)
 class NotificationValidatorServiceTest {
 
-  public static final String VERSION = "v1";
+  public static final List<String> VERSIONS = List.of("v1", "v5");
   private static final String DOCUMENT_REFERENCE_BASE =
       "https://demis.rki.de/surveillance/notification-sequence%s/fhir/DocumentReference/";
   private static final String FIRST_DOCUMENT_REFERENCE_ID = "ecd3f1f0-b6b6-46e0-b721-2d9869ab8195";
   private static final String FIRST_DOCUMENT_REFERENCE =
-      format(DOCUMENT_REFERENCE_BASE, "") + FIRST_DOCUMENT_REFERENCE_ID;
+      format(DOCUMENT_REFERENCE_BASE, "/" + VERSIONS.getFirst()) + FIRST_DOCUMENT_REFERENCE_ID;
   private static final String SECOND_DOCUMENT_REFERENCE_ID = "fde4g2g1-b6b6-46e0-b721-2d9869ab8195";
   private static final String SECOND_DOCUMENT_REFERENCE =
+      format(DOCUMENT_REFERENCE_BASE, "/" + VERSIONS.get(1)) + SECOND_DOCUMENT_REFERENCE_ID;
+  private static final String UNVERSIONED_DOCUMENT_REFERENCE =
       format(DOCUMENT_REFERENCE_BASE, "") + SECOND_DOCUMENT_REFERENCE_ID;
   private static final String MALICIOUS_DOCUMENT_REFERENCE =
       "https://malicious/surveillance/notification-sequence/fhir/DocumentReference/"
           + FIRST_DOCUMENT_REFERENCE_ID;
-  private static final String VERSIONED_DOCUMENT_REFERENCE =
-      format(DOCUMENT_REFERENCE_BASE, "/" + VERSION) + FIRST_DOCUMENT_REFERENCE_ID;
   private static final String VERSIONED_MALICIOUS_DOCUMENT_REFERENCE =
       "https://malicious/surveillance/notification-sequence/"
-          + VERSION
+          + VERSIONS.getFirst()
           + "/fhir/DocumentReference/"
           + FIRST_DOCUMENT_REFERENCE_ID;
+  private static final String PREFIX = "https://demis.rki.de/surveillance/notification-sequence/v5";
+  private static final String INVALID_AFTER_VERSION_DOCUMENT_REFERENCE =
+      PREFIX + "/malicious/DocumentReference/" + FIRST_DOCUMENT_REFERENCE_ID;
 
   BaseUtil testUtil = new BaseUtil();
   @Mock ValidationServiceClient client;
@@ -247,6 +250,7 @@ class NotificationValidatorServiceTest {
           .thenThrow(new IgsServiceException(FILE_NOT_FOUND, RESOURCE_NOT_FOUND_ERROR_MSG));
       when(fhirBundleOperationService.determineDocumentReferenceUrls(bundle))
           .thenReturn(List.of(FIRST_DOCUMENT_REFERENCE));
+      when(requestHeaderProvider.receiveApiVersionsFromRequest()).thenReturn(VERSIONS);
       IgsServiceException ex =
           assertThrows(
               IgsServiceException.class, () -> underTest.validateDocumentReferences(bundle));
@@ -257,7 +261,7 @@ class NotificationValidatorServiceTest {
     }
 
     @Test
-    void shouldThrowIgsServiceExceptionIfUrlOfNotificationNotPointingToDemis() {
+    void shouldThrowIgsServiceExceptionIfUrlNotPointingToDemis() {
       Bundle bundle = testUtil.getDefaultBundle();
       when(fhirBundleOperationService.determineDocumentReferenceUrls(bundle))
           .thenReturn(List.of(MALICIOUS_DOCUMENT_REFERENCE));
@@ -289,6 +293,22 @@ class NotificationValidatorServiceTest {
     }
 
     @Test
+    void shouldThrowIgsServiceExceptionIfSecondVersionedUrlNotPointingToDemis() {
+      Bundle bundle = testUtil.getDefaultBundle();
+      when(fhirBundleOperationService.determineDocumentReferenceUrls(bundle))
+          .thenReturn(List.of(FIRST_DOCUMENT_REFERENCE, VERSIONED_MALICIOUS_DOCUMENT_REFERENCE));
+      IgsServiceException ex =
+          assertThrows(
+              IgsServiceException.class, () -> underTest.validateDocumentReferences(bundle));
+      assertThat(ex.getErrorCode()).isEqualTo(INVALID_DOCUMENT_REFERENCE.name());
+      assertThat(ex.getMessage())
+          .isEqualTo(
+              "The document reference url "
+                  + VERSIONED_MALICIOUS_DOCUMENT_REFERENCE
+                  + " does not point to Demis-Storage.");
+    }
+
+    @Test
     void shouldValidateDocumentReferences() {
       Bundle bundle = testUtil.getDefaultBundle();
       when(fhirBundleOperationService.determineDocumentReferenceUrls(bundle))
@@ -297,6 +317,7 @@ class NotificationValidatorServiceTest {
           .thenReturn(testUtil.determineMetadataForValid());
       when(s3StorageService.getMetadata(SECOND_DOCUMENT_REFERENCE_ID))
           .thenReturn(testUtil.determineMetadataForValid());
+      when(requestHeaderProvider.receiveApiVersionsFromRequest()).thenReturn(VERSIONS);
 
       underTest.validateDocumentReferences(bundle);
     }
@@ -313,6 +334,7 @@ class NotificationValidatorServiceTest {
           .thenReturn(testUtil.determineMetadataForValid());
       when(s3StorageService.getMetadata(SECOND_DOCUMENT_REFERENCE_ID))
           .thenReturn(determineMetadataForValidationStatus(validationStatus));
+      when(requestHeaderProvider.receiveApiVersionsFromRequest()).thenReturn(VERSIONS);
       assertThatThrownBy(() -> underTest.validateDocumentReferences(bundle))
           .isInstanceOf(IgsServiceException.class)
           .hasMessage(
@@ -321,53 +343,57 @@ class NotificationValidatorServiceTest {
                   + " has not been validated successfully");
     }
 
-    @Nested
-    class VersionedEndpoints {
+    @Test
+    void shouldThrowIgsServiceExceptionIfDocumentReferenceUnversioned() {
+      Bundle bundle = testUtil.getDefaultBundle();
+      when(fhirBundleOperationService.determineDocumentReferenceUrls(bundle))
+          .thenReturn(List.of(UNVERSIONED_DOCUMENT_REFERENCE));
 
-      @Test
-      void shouldCheckDocumentReferenceUrlWithVersionNumber() {
-        Bundle bundle = testUtil.getDefaultBundle();
-        when(requestHeaderProvider.receiveApiVersionsFromRequest()).thenReturn(List.of(VERSION));
-        when(s3StorageService.getMetadata(FIRST_DOCUMENT_REFERENCE_ID))
-            .thenReturn(testUtil.determineMetadataForValid());
-        when(fhirBundleOperationService.determineDocumentReferenceUrls(bundle))
-            .thenReturn(List.of(VERSIONED_DOCUMENT_REFERENCE));
+      IgsServiceException ex =
+          assertThrows(
+              IgsServiceException.class, () -> underTest.validateDocumentReferences(bundle));
+      assertThat(ex.getErrorCode()).isEqualTo(INVALID_DOCUMENT_REFERENCE.name());
+      assertThat(ex.getMessage())
+          .isEqualTo(
+              "The document reference url "
+                  + UNVERSIONED_DOCUMENT_REFERENCE
+                  + " does not match an allowed endpoint.");
+    }
 
-        underTest.validateDocumentReferences(bundle);
-      }
+    @Test
+    void shouldThrowIgsServiceExceptionWhenOneDocumentReferenceUnversioned() {
+      Bundle bundle = testUtil.getDefaultBundle();
+      when(fhirBundleOperationService.determineDocumentReferenceUrls(bundle))
+          .thenReturn(List.of(FIRST_DOCUMENT_REFERENCE, UNVERSIONED_DOCUMENT_REFERENCE));
+      when(requestHeaderProvider.receiveApiVersionsFromRequest()).thenReturn(VERSIONS);
 
-      @Test
-      void shouldCheckDocumentReferenceUrlWithVersionNumberAndNoVersionNumberSuccessfully() {
-        Bundle bundle = testUtil.getDefaultBundle();
-        when(requestHeaderProvider.receiveApiVersionsFromRequest()).thenReturn(List.of(VERSION));
-        when(s3StorageService.getMetadata(FIRST_DOCUMENT_REFERENCE_ID))
-            .thenReturn(testUtil.determineMetadataForValid());
-        when(s3StorageService.getMetadata(SECOND_DOCUMENT_REFERENCE_ID))
-            .thenReturn(testUtil.determineMetadataForValid());
-        when(fhirBundleOperationService.determineDocumentReferenceUrls(bundle))
-            .thenReturn(List.of(VERSIONED_DOCUMENT_REFERENCE, SECOND_DOCUMENT_REFERENCE));
+      IgsServiceException ex =
+          assertThrows(
+              IgsServiceException.class, () -> underTest.validateDocumentReferences(bundle));
+      assertThat(ex.getErrorCode()).isEqualTo(INVALID_DOCUMENT_REFERENCE.name());
+      assertThat(ex.getMessage())
+          .isEqualTo(
+              "The document reference url "
+                  + UNVERSIONED_DOCUMENT_REFERENCE
+                  + " does not match an allowed endpoint.");
+    }
 
-        underTest.validateDocumentReferences(bundle);
-      }
+    @Test
+    void shouldThrowIgsServiceExceptionIfPartAfterVersionIsMalicious() {
+      Bundle bundle = testUtil.getDefaultBundle();
+      when(fhirBundleOperationService.determineDocumentReferenceUrls(bundle))
+          .thenReturn(List.of(INVALID_AFTER_VERSION_DOCUMENT_REFERENCE));
+      when(requestHeaderProvider.receiveApiVersionsFromRequest()).thenReturn(VERSIONS);
 
-      @Test
-      void shouldThrowExceptionIfOneDocumentReferenceWithoutVersionNumber() {
-        Bundle bundle = testUtil.getDefaultBundle();
-        when(requestHeaderProvider.receiveApiVersionsFromRequest()).thenReturn(List.of(VERSION));
-        when(fhirBundleOperationService.determineDocumentReferenceUrls(bundle))
-            .thenReturn(
-                List.of(VERSIONED_DOCUMENT_REFERENCE, VERSIONED_MALICIOUS_DOCUMENT_REFERENCE));
-
-        IgsServiceException ex =
-            assertThrows(
-                IgsServiceException.class, () -> underTest.validateDocumentReferences(bundle));
-        assertThat(ex.getErrorCode()).isEqualTo(INVALID_DOCUMENT_REFERENCE.name());
-        assertThat(ex.getMessage())
-            .isEqualTo(
-                "The document reference url "
-                    + VERSIONED_MALICIOUS_DOCUMENT_REFERENCE
-                    + " does not point to Demis-Storage.");
-      }
+      IgsServiceException ex =
+          assertThrows(
+              IgsServiceException.class, () -> underTest.validateDocumentReferences(bundle));
+      assertThat(ex.getErrorCode()).isEqualTo(INVALID_DOCUMENT_REFERENCE.name());
+      assertThat(ex.getMessage())
+          .isEqualTo(
+              "The document reference url "
+                  + INVALID_AFTER_VERSION_DOCUMENT_REFERENCE
+                  + " does not match an allowed endpoint.");
     }
   }
 }

@@ -28,8 +28,10 @@ package de.gematik.demis.igs.service.service.validation;
  */
 
 import static de.gematik.demis.igs.service.api.DocumentReferenceController.FHIR_DOCUMENT_REFERENCE_BASE;
+import static de.gematik.demis.igs.service.api.DocumentReferenceController.FHIR_PREFIX;
 import static de.gematik.demis.igs.service.exception.ErrorCode.FHIR_VALIDATION_ERROR;
 import static de.gematik.demis.igs.service.exception.ErrorCode.FHIR_VALIDATION_FATAL;
+import static de.gematik.demis.igs.service.exception.ErrorCode.INTERNAL_SERVER_ERROR;
 import static de.gematik.demis.igs.service.exception.ErrorCode.INVALID_DOCUMENT_REFERENCE;
 import static de.gematik.demis.igs.service.exception.ErrorCode.SEQUENCE_DATA_NOT_VALID;
 import static de.gematik.demis.igs.service.exception.ServiceCallErrorCode.VS;
@@ -75,7 +77,7 @@ import org.springframework.util.LinkedCaseInsensitiveMap;
 public class NotificationValidatorService {
 
   private static final String CLUSTER_INTERNAL_IGS_URI_PREFIX =
-      "/surveillance/notification-sequence%s/fhir";
+      "/surveillance/notification-sequence";
   private final ValidationServiceClient validationServiceClient;
   private final Decoder decoder = new StringDecoder();
   private final FhirOperationOutcomeOperationService outcomeService;
@@ -101,7 +103,7 @@ public class NotificationValidatorService {
       status = HttpStatus.valueOf(response.status());
       body = readResponse(response);
     }
-    if (status.value() != HttpStatus.UNPROCESSABLE_ENTITY.value() && !status.is2xxSuccessful()) {
+    if (status.value() != HttpStatus.UNPROCESSABLE_CONTENT.value() && !status.is2xxSuccessful()) {
       throw new ServiceCallException("service response: " + body, VS, status.value(), null);
     }
 
@@ -146,22 +148,40 @@ public class NotificationValidatorService {
   public void validateDocumentReferences(Bundle bundle) {
     List<String> documentReferenceUrls =
         fhirBundleOperationService.determineDocumentReferenceUrls(bundle);
+
     if (documentReferenceUrls == null || documentReferenceUrls.isEmpty()) {
       throw new IgsServiceException(
           SEQUENCE_DATA_NOT_VALID, "No DocumentReferences found in bundle.");
     }
-    List<String> validEndpoints = getDownloadEndpoints();
-    List<String> invlidDocumentReferences =
+
+    List<String> foreignReferences =
         documentReferenceUrls.stream()
-            .filter(v -> validEndpoints.stream().noneMatch(v::startsWith))
+            .filter(url -> !url.startsWith(demisExternalUrl + CLUSTER_INTERNAL_IGS_URI_PREFIX))
             .toList();
-    if (!invlidDocumentReferences.isEmpty()) {
+
+    if (!foreignReferences.isEmpty()) {
       throw new IgsServiceException(
           INVALID_DOCUMENT_REFERENCE,
           String.format(
               "The document reference url %s does not point to Demis-Storage.",
-              String.join(" and ", invlidDocumentReferences)));
+              String.join(" and ", foreignReferences)));
     }
+
+    List<String> validEndpoints = getDownloadEndpoints();
+
+    List<String> invalidReferences =
+        documentReferenceUrls.stream()
+            .filter(url -> validEndpoints.stream().noneMatch(url::startsWith))
+            .toList();
+
+    if (!invalidReferences.isEmpty()) {
+      throw new IgsServiceException(
+          INVALID_DOCUMENT_REFERENCE,
+          String.format(
+              "The document reference url %s does not match an allowed endpoint.",
+              String.join(" and ", invalidReferences)));
+    }
+
     documentReferenceUrls.stream()
         .map(this::extractDocumentReferenceId)
         .forEach(this::ensureSequenceDataHasBeenValidated);
@@ -169,20 +189,23 @@ public class NotificationValidatorService {
 
   private List<String> getDownloadEndpoints() {
     ArrayList<String> validEndpoints = new ArrayList<>();
-    validEndpoints.add(
-        demisExternalUrl
-            + CLUSTER_INTERNAL_IGS_URI_PREFIX.replace("%s", "")
-            + FHIR_DOCUMENT_REFERENCE_BASE);
     List<String> versions = headerProvider.receiveApiVersionsFromRequest();
-    if (Objects.nonNull(versions)) {
-      versions.stream()
-          .map(
-              v ->
-                  demisExternalUrl
-                      + CLUSTER_INTERNAL_IGS_URI_PREFIX.replace("%s", "/" + v)
-                      + FHIR_DOCUMENT_REFERENCE_BASE)
-          .forEach(validEndpoints::add);
+    if (Objects.isNull(versions)) {
+      log.error("No API version found in request header!");
+      throw new IgsServiceException(
+          INTERNAL_SERVER_ERROR, "No API version found in request header.");
     }
+    versions.stream()
+        .map(
+            v ->
+                demisExternalUrl
+                    + CLUSTER_INTERNAL_IGS_URI_PREFIX
+                    + "/"
+                    + v
+                    + FHIR_PREFIX
+                    + FHIR_DOCUMENT_REFERENCE_BASE
+                    + "/")
+        .forEach(validEndpoints::add);
     return validEndpoints;
   }
 

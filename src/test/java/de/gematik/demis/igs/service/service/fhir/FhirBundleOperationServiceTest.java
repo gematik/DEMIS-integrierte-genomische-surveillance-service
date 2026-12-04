@@ -311,8 +311,8 @@ class FhirBundleOperationServiceTest {
         .isNotNull()
         .hasSize(2)
         .containsExactly(
-            "https://ingress.local/surveillance/notification-sequence/fhir/DocumentReference/ecd3f1f0-b6b6-46e0-b721-2d9869ab8195",
-            "https://ingress.local/surveillance/notification-sequence/fhir/DocumentReference/fde4g2g1-b6b6-46e0-b721-2d9869ab8195");
+            "https://ingress.local/surveillance/notification-sequence/v5/fhir/DocumentReference/ecd3f1f0-b6b6-46e0-b721-2d9869ab8195",
+            "https://ingress.local/surveillance/notification-sequence/v5/fhir/DocumentReference/fde4g2g1-b6b6-46e0-b721-2d9869ab8195");
   }
 
   @Test

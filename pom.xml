@@ -4,11 +4,11 @@
   <parent>
     <groupId>de.gematik.demis</groupId>
     <artifactId>spring-parent</artifactId>
-    <version>4.1.12</version>
+    <version>4.1.20</version>
     <relativePath></relativePath>
   </parent>
   <artifactId>integrierte-genomische-surveillance-service</artifactId>
-  <version>1.6.0-SNAPSHOT</version>
+  <version>1.7.0-SNAPSHOT</version>
   <name>Integrierte-Genomische-Surveillance-Service</name>
   <packaging>jar</packaging>
   <description>Service that accepts fasta/q and IGS Notifications</description>
@@ -19,8 +19,8 @@
     </license>
   </licenses>
   <properties>
-    <aws.s3.version>2.55.2</aws.s3.version> <!-- remove dependency management override of netty when upgrading -->
-    <bouncycastle.version>1.86</bouncycastle.version>
+    <aws.s3.version>2.55.7</aws.s3.version><!-- remove dependency management override of netty when upgrading -->
+    <bouncycastle.version>1.87</bouncycastle.version>
     <apache.commons.compress.version>1.28.0</apache.commons.compress.version>
     <apache.commons.logging>1.4.0</apache.commons.logging>
   </properties>
@@ -49,7 +49,7 @@
       <dependency>
         <groupId>org.codehaus.woodstox</groupId>
         <artifactId>stax2-api</artifactId>
-        <version>4.3.0</version>
+        <version>4.3.2</version>
       </dependency><!-- explicitly declared due to CVE-2025-48977 -->
     </dependencies>
   </dependencyManagement>
@@ -60,11 +60,11 @@
     </dependency>
     <dependency>
       <groupId>ca.uhn.hapi.fhir</groupId>
-      <artifactId>hapi-fhir-structures-dstu2</artifactId>
+      <artifactId>hapi-fhir-structures-r4</artifactId>
     </dependency>
     <dependency>
       <groupId>de.gematik.demis</groupId>
-      <artifactId>notification-builder-library</artifactId>
+      <artifactId>fhir-parser-library</artifactId>
     </dependency>
     <dependency>
       <groupId>software.amazon.awssdk</groupId>
@@ -106,12 +106,6 @@
     <dependency>
       <groupId>tools.jackson.dataformat</groupId>
       <artifactId>jackson-dataformat-xml</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>com.squareup.okio</groupId>
-      <artifactId>okio-jvm</artifactId>
-      <version>3.18.2</version>
-      <scope>test</scope>
     </dependency>
   </dependencies>
 </project>

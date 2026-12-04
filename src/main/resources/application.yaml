@@ -38,6 +38,8 @@ base:
     header:
       forwarding:
         enabled: true
+  fhir:
+    enabled: true
 
 igs:
   outcome-issue-threshold: warning
@@ -58,3 +60,7 @@ igs:
     url: ${DEMIS_NETWORK_CONTENT_ENRICHMENT_SERVICE_ADDRESS:http://context-enrichment-service.demis.svc.cluster.local:8080}
   validation:
     url: ${DEMIS_NETWORK_VALIDATION_SERVICE_ADDRESS:http://validation-service.demis.svc.cluster.local:8080}
+
+feature:
+  flag:
+    delete-unexpected-extensions-enabled: ${FEATURE_FLAG_DELETE_UNEXPECTED_EXTENSIONS_ENABLED:false}
