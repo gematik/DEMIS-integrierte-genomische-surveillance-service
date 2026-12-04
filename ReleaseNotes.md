@@ -2,6 +2,16 @@
 
 # Release Notes IGS-Service
 
+## Release 1.7.0
+- Updated minor/patch versions of dependencies
+- Downgraded dependencies for software.amazon.awssdk:* and ignored upgrades on renovate
+- Upgraded spring-parent to 4.1.20
+- Valid Document Reference URL's must contain versions now
+- updated docker base image to gematik1/osadl-alpine-openjdk25-jre:1.1.4
+- removed unexpected extensions from bundles (if `FEATURE_FLAG_DELETE_UNEXPECTED_EXTENSIONS_ENABLED` is true)
+  - resources left orphaned by the removal are removed as well
+  - on error, processing is aborted with HTTP 422 (if `FEATURE_FLAG_ERROR_ON_EXTENSION_PROCESSING_ENABLED` is true)
+
 ## Release 1.6.1
 - Replaced pod anti-affinity with topology spread constraints for pod distribution
 - arranged jvm options and resource limits

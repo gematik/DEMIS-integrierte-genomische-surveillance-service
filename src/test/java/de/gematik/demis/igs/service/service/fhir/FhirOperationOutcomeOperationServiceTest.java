@@ -95,7 +95,7 @@ class FhirOperationOutcomeOperationServiceTest {
     outcome =
         underTest.error(
             outcome,
-            HttpStatus.UNPROCESSABLE_ENTITY,
+            HttpStatus.UNPROCESSABLE_CONTENT,
             ErrorCode.FHIR_VALIDATION_ERROR,
             "SomethingWrong");
     // -1 because the error message is added. In practice, a fatal error should break the process

@@ -37,11 +37,14 @@ import de.gematik.demis.igs.service.service.fhir.FhirBundleOperationService;
 import de.gematik.demis.igs.service.service.fhirstorage.FhirStorageService;
 import de.gematik.demis.igs.service.service.igs.IgsTransactionIdGeneratorService;
 import de.gematik.demis.igs.service.service.validation.NotificationValidatorService;
+import de.gematik.demis.service.base.fhir.cleanup.ExtensionCleanupService;
 import jakarta.annotation.PostConstruct;
 import jakarta.validation.constraints.NotNull;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.Composition.CompositionRelatesToComponent;
@@ -50,6 +53,7 @@ import org.hl7.fhir.r4.model.MolecularSequence;
 import org.hl7.fhir.r4.model.OperationOutcome;
 import org.hl7.fhir.r4.model.Parameters;
 import org.hl7.fhir.r4.model.Parameters.ParametersParameterComponent;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 
@@ -67,7 +71,12 @@ public class NotificationService {
   private final IgsTransactionIdGeneratorService igsTransactionIdGeneratorService;
   private final FhirStorageService fhirStorageService;
   private final ContextEnrichmentService contextEnrichmentService;
+  private final ExtensionCleanupService extensionCleanupService;
   private Pattern pattern;
+
+  @Value("${feature.flag.delete-unexpected-extensions-enabled}")
+  @Setter(AccessLevel.PACKAGE)
+  private boolean featureFlagDeleteUnexpectedExtensionsEnabled;
 
   @PostConstruct
   void init() {
@@ -77,6 +86,10 @@ public class NotificationService {
                 + Pattern.quote(
                     HTTPS_DEMIS_RKI_DE_FHIR_STRUCTURE_DEFINITION_NOTIFICATION_SEQUENCE_REQUEST)
                 + "(?!\\w|/)");
+
+    log.info(
+        "FEATURE_FLAG_DELETE_UNEXPECTED_EXTENSIONS_ENABLED = {}",
+        featureFlagDeleteUnexpectedExtensionsEnabled);
   }
 
   /**
@@ -88,17 +101,30 @@ public class NotificationService {
    * @return notification bundle representation with a generated DEMIS Sequence ID
    */
   public Parameters process(String content, MediaType mediaType, String token) {
+    // validate
     preCheckProfile(content);
-    OperationOutcome validationOutcome =
+    final OperationOutcome validationOutcome =
         notificationValidatorService.validateFhir(content, mediaType);
-    Bundle bundle = fhirBundleOperationService.parseBundleFromNotification(content, mediaType);
+    final Bundle bundle =
+        fhirBundleOperationService.parseBundleFromNotification(content, mediaType);
     notificationValidatorService.validateDocumentReferences(bundle);
+
+    // modify
+    if (featureFlagDeleteUnexpectedExtensionsEnabled) {
+      extensionCleanupService.cleanupUnexpectedExtensions(bundle, validationOutcome);
+    }
     fhirBundleOperationService.enrichNotification(bundle);
     final String transactionId = igsTransactionIdGeneratorService.generateTransactionId(bundle);
     contextEnrichmentService.enrichBundleWithContextInformation(bundle, token);
     fhirBundleOperationService.enrichBundleWithTransactionId(bundle, transactionId);
+
+    // determine response values before storing, so that no failure can occur afterward
+    final Parameters response = buildResponse(transactionId, bundle, validationOutcome);
+
+    // store
     fhirStorageService.sendNotificationToFhirStorage(bundle);
-    return buildResponse(transactionId, bundle, validationOutcome);
+
+    return response;
   }
 
   private void preCheckProfile(final String fhirNotification) {
