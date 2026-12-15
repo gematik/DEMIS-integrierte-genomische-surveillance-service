@@ -2,6 +2,10 @@
 
 # Release Notes IGS-Service
 
+## Release 1.7.1
+- changed FastA Only validation to consider the whole file for rules instead of checking each block separately
+- Extended validation for profile type 
+
 ## Release 1.7.0
 - Updated minor/patch versions of dependencies
 - Downgraded dependencies for software.amazon.awssdk:* and ignored upgrades on renovate

@@ -40,6 +40,9 @@ base:
         enabled: true
   fhir:
     enabled: true
+    validation:
+      profile: https://demis.rki.de/fhir/igs/StructureDefinition/NotificationBundleSequence
+
 
 igs:
   outcome-issue-threshold: warning

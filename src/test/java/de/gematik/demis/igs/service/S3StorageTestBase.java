@@ -42,12 +42,14 @@ public abstract class S3StorageTestBase {
   private static final String STORAGE_ROOT_USER = "MY_ACCESS_KEY";
   private static final String STORAGE_ROOT_PASSWORD = "VERY_VERY_SECURE_PASSWORD";
   private static final Path S3_CONFIG_FILE = createS3ConfigFile();
+  private static final int S3_CONFIG_FILE_MODE = 0644;
 
   protected static final GenericContainer<?> STORAGE_CONTAINER =
       new GenericContainer<>("chrislusf/seaweedfs:4.40")
           .withExposedPorts(8333)
           .withCopyFileToContainer(
-              MountableFile.forHostPath(S3_CONFIG_FILE.toString()), "/etc/seaweedfs/s3.json")
+              MountableFile.forHostPath(S3_CONFIG_FILE.toString(), S3_CONFIG_FILE_MODE),
+              "/etc/seaweedfs/s3.json")
           .waitingFor(
               Wait.forLogMessage(".*Start Seaweed S3 API Server.*at http port 8333.*\\n", 1))
           .withStartupTimeout(Duration.ofSeconds(60))

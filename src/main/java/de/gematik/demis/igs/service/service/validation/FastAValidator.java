@@ -44,36 +44,47 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class FastAValidator implements SequenceValidator {
 
-  public static final String LAST_LINE_HEADER_ERROR_MSG =
-      "Invalide Sequenz -> Letzte Zeile darf keine Headerzeile sein";
-  public static final String DOUBLE_HEADER_ERROR_MESSAGE =
-      "Invalide Sequenz -> Doppelte Headerzeile gefunden";
-  public static final String INVALID_CHAR_ERROR_MSG =
-      "Invalide Sequenz -> Invalides Zeichen %s in Zeile %s gefunden";
-  public static final String INVALID_FASTA_CONFIG_ERROR_MSG =
-      "Invalide Sequenz -> Pathogencode muss 4 Zeichen ohne Whitespace lang sein";
-  public static final String INVALID_FASTA_LINE_WRONG_LENGTH_ERROR_MSG =
-      "Invalide Sequenz -> Block vor Zeile %s: Block eines Pathogens '%s' muss zwischen %s und %s Zeichen haben";
-  public static final String INVALID_FASTA_TO_MANY_N =
-      "Invalide Sequenz -> Block vor Zeile %s: Block eines Pathogens '%s' darf nicht mehr als %s Prozent N enthalten";
-  public static final String MISSING_PATHOGEN_CODE_ERROR_MSG =
-      "Invalide Sequenz -> Block vor Zeile %s: Fehlender Pathogencode";
   public static final String PATHOGEN_KEYWORD = "pathogen=";
+  private static final String INVALID_SEQUENCE_PREFIX = "Invalide Sequenz -> ";
+  public static final String NO_EMPTY_LINE_ALLOWED_ERROR_MSG =
+      INVALID_SEQUENCE_PREFIX + "In Zeile %s ist eine leere Zeilen. Diese sind nur am Ende erlaubt";
+  public static final String LAST_LINE_HEADER_ERROR_MSG =
+      INVALID_SEQUENCE_PREFIX + "Letzte Zeile darf keine Headerzeile sein";
+  public static final String DOUBLE_HEADER_ERROR_MESSAGE =
+      INVALID_SEQUENCE_PREFIX + "Doppelte Headerzeile gefunden";
+  public static final String INVALID_CHAR_ERROR_MSG =
+      INVALID_SEQUENCE_PREFIX + "Invalides Zeichen %s in Zeile %s gefunden";
+  public static final String INVALID_FASTA_CONFIG_ERROR_MSG =
+      INVALID_SEQUENCE_PREFIX + "Pathogencode muss 4 Zeichen ohne Whitespace lang sein";
+  public static final String INVALID_FASTA_TO_SHORT_MSG =
+      INVALID_SEQUENCE_PREFIX
+          + "Sequenzen des Pathogens '%s' darf nicht weniger als %s Zeichen haben. Gesendet: %s Zeichen";
+  public static final String INVALID_FASTA_TO_LONG_MSG =
+      INVALID_SEQUENCE_PREFIX
+          + "Sequenzen des Pathogens '%s' darf nicht mehr als %s Zeichen haben. Gesendet: %s Zeichen";
+  public static final String INVALID_FASTA_TO_MANY_N =
+      INVALID_SEQUENCE_PREFIX
+          + "Sequenzen des Pathogens '%s' darf nicht mehr als %s Prozent N enthalten. Sendung enthält %s Prozent";
+  public static final String MISSING_PATHOGEN_CODE_ERROR_MSG =
+      INVALID_SEQUENCE_PREFIX
+          + "Fehlender Pathogencode: Pathogencode muss in der Headerzeile angegeben werden";
   private final FastAValidationSpecifications fastAValidationSpecifications;
   private final boolean isFastASender;
   private boolean disallowHeaderLine = false;
+  private boolean isEnd = false;
   private long lineNumber = 0;
   private FastAConfig currentFastAConfig;
   private BigInteger amountOfCharsInBlock = ZERO;
   private BigInteger amountNInBlock = ZERO;
-  private boolean isFirstHeader = true;
 
   @Override
   public void validate(String firstLine, BufferedReader bufferedReader) throws IOException {
     validateFastA(firstLine);
+    setCurrentFastAConfig(firstLine);
+    checkFastASender();
     String line = bufferedReader.readLine();
     while (line != null) {
-      validateFastA(line);
+      validateFastA(line.trim());
       line = bufferedReader.readLine();
     }
     executeExtendedValidation();
@@ -84,78 +95,20 @@ public class FastAValidator implements SequenceValidator {
 
   private void validateFastA(String line) {
     lineNumber++;
+    // Detect end of file and empty lines. Empty lines are only allowed at the end of the file.
+    if (line.isBlank()) {
+      isEnd = true;
+      return;
+    }
+    if (isEnd) {
+      throw new IgsServiceException(
+          INVALID_DOCUMENT, format(NO_EMPTY_LINE_ALLOWED_ERROR_MSG, lineNumber));
+    }
     if (line.startsWith(">")) {
-      executeExtendedValidation();
-      setCurrentFastAConfig(line);
-
       validateHeader(line);
     } else {
       validateSequenceLine(line);
     }
-  }
-
-  private void executeExtendedValidation() {
-    if (currentFastAConfig == null) {
-      if (isFastASender && !isFirstHeader) {
-        throw new IgsServiceException(
-            INVALID_DOCUMENT, MISSING_PATHOGEN_CODE_ERROR_MSG.formatted(lineNumber));
-      }
-      isFirstHeader = false;
-      return;
-    }
-    checkLengthConstraints();
-    checkPercentageConstraint();
-    resetStatistic();
-  }
-
-  private void checkLengthConstraints() {
-    if (amountOfCharsInBlock.compareTo(BigInteger.valueOf(currentFastAConfig.getShortest())) < 0
-        || amountOfCharsInBlock.compareTo(BigInteger.valueOf(currentFastAConfig.getLongest()))
-            > 0) {
-      throw new IgsServiceException(
-          INVALID_DOCUMENT,
-          format(
-              INVALID_FASTA_LINE_WRONG_LENGTH_ERROR_MSG,
-              lineNumber,
-              currentFastAConfig.getName(),
-              currentFastAConfig.getShortest(),
-              currentFastAConfig.getLongest()));
-    }
-  }
-
-  private void checkPercentageConstraint() {
-    double percentageN = amountNInBlock.doubleValue() / amountOfCharsInBlock.doubleValue();
-    if (percentageN > currentFastAConfig.getPercentageN()) {
-      throw new IgsServiceException(
-          INVALID_DOCUMENT,
-          format(
-              INVALID_FASTA_TO_MANY_N,
-              lineNumber,
-              currentFastAConfig.getName(),
-              currentFastAConfig.getPercentageN()));
-    }
-  }
-
-  private void resetStatistic() {
-    amountOfCharsInBlock = ZERO;
-    amountNInBlock = ZERO;
-  }
-
-  private void setCurrentFastAConfig(String line) {
-    int index = line.toLowerCase().indexOf(PATHOGEN_KEYWORD);
-    if (index == -1) {
-      currentFastAConfig = null;
-      return;
-    }
-    if (index + PATHOGEN_KEYWORD.length() + 4 > line.length()) {
-      throw new IgsServiceException(INVALID_DOCUMENT, INVALID_FASTA_CONFIG_ERROR_MSG);
-    }
-    String code =
-        line.substring(index + PATHOGEN_KEYWORD.length(), index + PATHOGEN_KEYWORD.length() + 4);
-    if (!code.matches("[a-zA-Z]{4}")) {
-      throw new IgsServiceException(INVALID_DOCUMENT, INVALID_FASTA_CONFIG_ERROR_MSG);
-    }
-    currentFastAConfig = fastAValidationSpecifications.findConfigByName(code.toLowerCase());
   }
 
   private void validateHeader(String line) {
@@ -185,5 +138,70 @@ public class FastAValidator implements SequenceValidator {
     amountOfCharsInBlock = amountOfCharsInBlock.add(BigInteger.valueOf(line.length()));
     amountNInBlock =
         amountNInBlock.add(BigInteger.valueOf(line.chars().filter(c -> c == 'N').count()));
+  }
+
+  private void setCurrentFastAConfig(String line) {
+    int index = line.toLowerCase().indexOf(PATHOGEN_KEYWORD);
+    if (index == -1) {
+      currentFastAConfig = null;
+      return;
+    }
+    if (index + PATHOGEN_KEYWORD.length() + 4 > line.length()) {
+      throw new IgsServiceException(INVALID_DOCUMENT, INVALID_FASTA_CONFIG_ERROR_MSG);
+    }
+    String code =
+        line.substring(index + PATHOGEN_KEYWORD.length(), index + PATHOGEN_KEYWORD.length() + 4);
+    if (!code.matches("[a-zA-Z]{4}")) {
+      throw new IgsServiceException(INVALID_DOCUMENT, INVALID_FASTA_CONFIG_ERROR_MSG);
+    }
+    currentFastAConfig = fastAValidationSpecifications.findConfigByName(code.toLowerCase());
+  }
+
+  private void checkFastASender() {
+    if (currentFastAConfig == null && isFastASender) {
+      throw new IgsServiceException(INVALID_DOCUMENT, MISSING_PATHOGEN_CODE_ERROR_MSG);
+    }
+  }
+
+  private void executeExtendedValidation() {
+    if (currentFastAConfig == null) {
+      return;
+    }
+    checkLengthConstraints();
+    checkPercentageConstraint();
+  }
+
+  private void checkLengthConstraints() {
+    if (amountOfCharsInBlock.compareTo(BigInteger.valueOf(currentFastAConfig.getShortest())) < 0) {
+      throw new IgsServiceException(
+          INVALID_DOCUMENT,
+          format(
+              INVALID_FASTA_TO_SHORT_MSG,
+              currentFastAConfig.getName(),
+              currentFastAConfig.getShortest(),
+              amountOfCharsInBlock));
+    }
+    if (amountOfCharsInBlock.compareTo(BigInteger.valueOf(currentFastAConfig.getLongest())) > 0) {
+      throw new IgsServiceException(
+          INVALID_DOCUMENT,
+          format(
+              INVALID_FASTA_TO_LONG_MSG,
+              currentFastAConfig.getName(),
+              currentFastAConfig.getLongest(),
+              amountOfCharsInBlock));
+    }
+  }
+
+  private void checkPercentageConstraint() {
+    double percentageN = amountNInBlock.doubleValue() / amountOfCharsInBlock.doubleValue();
+    if (percentageN > currentFastAConfig.getPercentageN()) {
+      throw new IgsServiceException(
+          INVALID_DOCUMENT,
+          format(
+              INVALID_FASTA_TO_MANY_N,
+              currentFastAConfig.getName(),
+              currentFastAConfig.getPercentageN() * 100,
+              percentageN * 100));
+    }
   }
 }

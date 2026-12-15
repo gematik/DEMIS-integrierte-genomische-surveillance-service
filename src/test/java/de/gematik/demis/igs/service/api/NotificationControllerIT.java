@@ -53,15 +53,20 @@ import static util.BaseUtil.PATH_TO_IGS_NOTIFICATION_JSON;
 import static util.BaseUtil.PATH_TO_IGS_NOTIFICATION_WITHOUT_NOTIFIER_FACILITY_IDENTIFIER;
 import static util.BaseUtil.PATH_TO_IGS_NOTIFICATION_WRONG_SEQUENCEING_LAB_ID;
 
+import de.gematik.demis.igs.service.parser.FhirParser;
 import de.gematik.demis.igs.service.service.fhirstorage.FhirStorageWriterClient;
 import de.gematik.demis.igs.service.service.storage.S3StorageService;
 import de.gematik.demis.igs.service.service.validation.ValidationServiceClient;
 import de.gematik.demis.service.base.error.ServiceCallException;
 import feign.Response;
+import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
 import lombok.SneakyThrows;
+import org.hl7.fhir.r4.model.Bundle;
+import org.hl7.fhir.r4.model.CanonicalType;
 import org.hl7.fhir.r4.model.Identifier;
+import org.hl7.fhir.r4.model.Meta;
 import org.hl7.fhir.r4.model.OperationOutcome;
 import org.hl7.fhir.r4.model.Parameters;
 import org.hl7.fhir.r4.model.Parameters.ParametersParameterComponent;
@@ -87,6 +92,7 @@ class NotificationControllerIT {
       "IGS-10285-CVDP-[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}";
   private static final String FIRST_DOCUMENT_ID = "ecd3f1f0-b6b6-46e0-b721-2d9869ab8195";
   private static final String SECOND_DOCUMENT_ID = "fde4g2g1-b6b6-46e0-b721-2d9869ab8195";
+  private static final String ERROR_CODE_PROFILE_NOT_SUPPORTED = "PROFILE_NOT_SUPPORTED";
 
   @Autowired MockMvc mockMvc;
   @MockitoBean private ValidationServiceClient validationClient;
@@ -347,5 +353,58 @@ class NotificationControllerIT {
                 .accept(APPLICATION_JSON)
                 .content(notification))
         .andExpect(status().isInternalServerError());
+  }
+
+  @Test
+  @SneakyThrows
+  void shouldReturn400WhenProfileTypePreCheckFails() {
+    final Bundle bundle = baseUtil.getDefaultBundle();
+    setBundleProfile(
+        bundle, "https://demis.rki.de/fhir/StructureDefinition/NotificationBundleDisease");
+    final String notification = FhirParser.serializeResource(bundle, APPLICATION_JSON);
+
+    mockMvc
+        .perform(
+            post(FHIR_BUNDLE_BASE)
+                .contentType(APPLICATION_JSON_VALUE)
+                .accept(APPLICATION_JSON)
+                .content(notification))
+        .andExpect(status().isUnprocessableContent())
+        .andExpect(jsonPath("$.errorCode").value(ERROR_CODE_PROFILE_NOT_SUPPORTED))
+        .andExpect(
+            jsonPath("$.detail").value("bundle profile not supported or missing (pre-check)."));
+  }
+
+  private void setBundleProfile(final Bundle bundle, final String profileUrl) {
+    setProfileInMeta(bundle.getMeta(), profileUrl);
+  }
+
+  private void setProfileInMeta(final Meta meta, final String profileUrl) {
+    meta.setProfile(List.of(new CanonicalType(profileUrl)));
+  }
+
+  @Test
+  @SneakyThrows
+  void shouldReturn400WhenProfileTypePostCheckFails() {
+    final Bundle bundle = baseUtil.getDefaultBundle();
+    setBundleProfile(
+        bundle, "https://demis.rki.de/fhir/StructureDefinition/NotificationBundleDisease");
+    setProfileInMeta(
+        bundle.getEntry().getFirst().getResource().getMeta(),
+        "https://demis.rki.de/fhir/igs/StructureDefinition/NotificationBundleSequence");
+    final String notification = FhirParser.serializeResource(bundle, APPLICATION_JSON);
+
+    when(validationClient.validateJsonBundle(notification))
+        .thenReturn(baseUtil.createOutcomeResponse(INFORMATION));
+
+    mockMvc
+        .perform(
+            post(FHIR_BUNDLE_BASE)
+                .contentType(APPLICATION_JSON_VALUE)
+                .accept(APPLICATION_JSON)
+                .content(notification))
+        .andExpect(status().isUnprocessableContent())
+        .andExpect(jsonPath("$.errorCode").value(ERROR_CODE_PROFILE_NOT_SUPPORTED))
+        .andExpect(jsonPath("$.detail").value("bundle profile not supported (post-check)."));
   }
 }
