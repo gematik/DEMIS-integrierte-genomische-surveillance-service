@@ -28,7 +28,6 @@ package de.gematik.demis.igs.service.service;
  */
 
 import static de.gematik.demis.igs.service.exception.ErrorCode.MISSING_RESOURCE;
-import static de.gematik.demis.igs.service.exception.ErrorCode.PROFILE_NOT_SUPPORTED;
 import static java.lang.String.format;
 
 import de.gematik.demis.igs.service.exception.IgsServiceException;
@@ -38,10 +37,9 @@ import de.gematik.demis.igs.service.service.fhirstorage.FhirStorageService;
 import de.gematik.demis.igs.service.service.igs.IgsTransactionIdGeneratorService;
 import de.gematik.demis.igs.service.service.validation.NotificationValidatorService;
 import de.gematik.demis.service.base.fhir.cleanup.ExtensionCleanupService;
+import de.gematik.demis.service.base.fhir.validation.ProfileTypeValidationService;
 import jakarta.annotation.PostConstruct;
 import jakarta.validation.constraints.NotNull;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
@@ -63,16 +61,13 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class NotificationService {
 
-  public static final String
-      HTTPS_DEMIS_RKI_DE_FHIR_STRUCTURE_DEFINITION_NOTIFICATION_SEQUENCE_REQUEST =
-          "https://demis.rki.de/fhir/igs/StructureDefinition/NotificationBundleSequence";
   private final NotificationValidatorService notificationValidatorService;
   private final FhirBundleOperationService fhirBundleOperationService;
   private final IgsTransactionIdGeneratorService igsTransactionIdGeneratorService;
   private final FhirStorageService fhirStorageService;
   private final ContextEnrichmentService contextEnrichmentService;
   private final ExtensionCleanupService extensionCleanupService;
-  private Pattern pattern;
+  private final ProfileTypeValidationService profileTypeValidationService;
 
   @Value("${feature.flag.delete-unexpected-extensions-enabled}")
   @Setter(AccessLevel.PACKAGE)
@@ -80,13 +75,6 @@ public class NotificationService {
 
   @PostConstruct
   void init() {
-    pattern =
-        Pattern.compile(
-            "(?s)meta.*profile.*"
-                + Pattern.quote(
-                    HTTPS_DEMIS_RKI_DE_FHIR_STRUCTURE_DEFINITION_NOTIFICATION_SEQUENCE_REQUEST)
-                + "(?!\\w|/)");
-
     log.info(
         "FEATURE_FLAG_DELETE_UNEXPECTED_EXTENSIONS_ENABLED = {}",
         featureFlagDeleteUnexpectedExtensionsEnabled);
@@ -102,11 +90,12 @@ public class NotificationService {
    */
   public Parameters process(String content, MediaType mediaType, String token) {
     // validate
-    preCheckProfile(content);
+    profileTypeValidationService.preCheckProfile(content);
     final OperationOutcome validationOutcome =
         notificationValidatorService.validateFhir(content, mediaType);
     final Bundle bundle =
         fhirBundleOperationService.parseBundleFromNotification(content, mediaType);
+    profileTypeValidationService.postCheckProfile(bundle);
     notificationValidatorService.validateDocumentReferences(bundle);
 
     // modify
@@ -125,14 +114,6 @@ public class NotificationService {
     fhirStorageService.sendNotificationToFhirStorage(bundle);
 
     return response;
-  }
-
-  private void preCheckProfile(final String fhirNotification) {
-    Matcher matcher = pattern.matcher(fhirNotification);
-    if (!matcher.find()) {
-      throw new IgsServiceException(
-          PROFILE_NOT_SUPPORTED, "bundle profile not supported or missing(pre-check).");
-    }
   }
 
   @NotNull

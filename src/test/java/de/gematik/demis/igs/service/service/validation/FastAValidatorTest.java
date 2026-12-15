@@ -30,10 +30,13 @@ package de.gematik.demis.igs.service.service.validation;
 import static de.gematik.demis.igs.service.service.validation.FastAValidator.DOUBLE_HEADER_ERROR_MESSAGE;
 import static de.gematik.demis.igs.service.service.validation.FastAValidator.INVALID_CHAR_ERROR_MSG;
 import static de.gematik.demis.igs.service.service.validation.FastAValidator.INVALID_FASTA_CONFIG_ERROR_MSG;
-import static de.gematik.demis.igs.service.service.validation.FastAValidator.INVALID_FASTA_LINE_WRONG_LENGTH_ERROR_MSG;
+import static de.gematik.demis.igs.service.service.validation.FastAValidator.INVALID_FASTA_TO_LONG_MSG;
 import static de.gematik.demis.igs.service.service.validation.FastAValidator.INVALID_FASTA_TO_MANY_N;
+import static de.gematik.demis.igs.service.service.validation.FastAValidator.INVALID_FASTA_TO_SHORT_MSG;
 import static de.gematik.demis.igs.service.service.validation.FastAValidator.LAST_LINE_HEADER_ERROR_MSG;
 import static de.gematik.demis.igs.service.service.validation.FastAValidator.MISSING_PATHOGEN_CODE_ERROR_MSG;
+import static de.gematik.demis.igs.service.service.validation.FastAValidator.NO_EMPTY_LINE_ALLOWED_ERROR_MSG;
+import static de.gematik.demis.igs.service.service.validation.FastAValidator.PATHOGEN_KEYWORD;
 import static java.lang.String.format;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -47,6 +50,7 @@ import java.io.InputStreamReader;
 import java.util.List;
 import java.util.stream.Stream;
 import lombok.SneakyThrows;
+import org.apache.commons.lang3.StringUtils;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -62,7 +66,7 @@ class FastAValidatorTest {
       FastAValidationSpecifications.builder()
           .fastAConfigs(
               List.of(
-                  new FastAConfig(PATHOGEN_NAME_1, 100, 10, 0.1),
+                  new FastAConfig(PATHOGEN_NAME_1, 100, 11, 0.1),
                   new FastAConfig(PATHOGEN_NAME_2, 10, 2, 0.5)))
           .build();
   private FastAValidator underTest = new FastAValidator(specifications, false);
@@ -81,6 +85,28 @@ class FastAValidatorTest {
       String firstLine = ">HeresomeComment with spaces";
       try (BufferedReader br = createBufferedReader("AAAA\nAAAA\nAAAA\nAAAA\n>AnotherHeader\nA")) {
         assertDoesNotThrow(() -> underTest.validate(firstLine, br));
+      }
+    }
+
+    @Test
+    @SneakyThrows
+    void shouldValidateSuccessfullyWithWithespaceAtTheEnd() {
+      String firstLine = ">HeresomeComment with spaces";
+      try (BufferedReader br =
+          createBufferedReader("AAAA\nAAAA\nAAAA\nAAAA\n>AnotherHeader\nA\n\n ")) {
+        assertDoesNotThrow(() -> underTest.validate(firstLine, br));
+      }
+    }
+
+    @Test
+    @SneakyThrows
+    void shouldThrowExceptionIfEmptyLineInBetween() {
+      String firstLine = ">HeresomeComment with spaces";
+      try (BufferedReader br =
+          createBufferedReader("AAAA\nAAAA\nAAAA\nAAAA\n\n>AnotherHeader\nA\n\n ")) {
+        IgsServiceException ex =
+            assertThrows(IgsServiceException.class, () -> underTest.validate(firstLine, br));
+        assertThat(ex.getMessage()).contains(NO_EMPTY_LINE_ALLOWED_ERROR_MSG.formatted(7));
       }
     }
 
@@ -147,7 +173,68 @@ class FastAValidatorTest {
   @Nested
   class StrictValidationFastA {
 
-    static Stream<Arguments> violatesPathogenRuleExamples() {
+    private static String createHeader(String pathogen) {
+      return createHeader(pathogen, "");
+    }
+
+    private static String createHeader(String pathogen, String prefix) {
+      return createHeader(pathogen, prefix, "");
+    }
+
+    private static String createHeader(String pathogen, String prefix, String suffix) {
+      if (StringUtils.isBlank(pathogen)) {
+        return ">someHeader";
+      }
+      return format(">%s%s%s%s", prefix, PATHOGEN_KEYWORD, pathogen, suffix);
+    }
+
+    static Stream<Arguments> positiveExamples() {
+      return Stream.of(
+          Arguments.of(
+              "PathogenOneLineMinLentgh",
+              createHeader(PATHOGEN_NAME_2),
+              createBufferedReader("AA")),
+          Arguments.of(
+              "PathogenAtTheEndOfHeader",
+              createHeader(PATHOGEN_NAME_2, "Here can go what whant "),
+              createBufferedReader("AA")),
+          Arguments.of(
+              "PathogenInTheMiddleOfHeader",
+              createHeader(PATHOGEN_NAME_2, "Here can go what whan t", " and more"),
+              createBufferedReader("AA")),
+          Arguments.of(
+              "PathogenOneLineMaxLentgh",
+              createHeader(PATHOGEN_NAME_2),
+              createBufferedReader("AAAAAAAAAA")),
+          Arguments.of(
+              "PathogenOneLineMaxNPercentage",
+              createHeader(PATHOGEN_NAME_2),
+              createBufferedReader("AAAAANNNNN")),
+          Arguments.of(
+              "SecondHeaderWithoutPathogen",
+              createHeader(PATHOGEN_NAME_2),
+              createBufferedReader(
+                  "AA\nNN\nAA\n" + createHeader("Hier koennte ihre Werbung stehen") + "\nNN\nAA")),
+          Arguments.of(
+              "PathogenMultiBlockNPercentage",
+              createHeader(PATHOGEN_NAME_2),
+              createBufferedReader("NN\nAA\nAA\n" + createHeader(PATHOGEN_NAME_1) + "\nNN\nNA")),
+          Arguments.of(
+              "PathogenMultiLineMinLentgh",
+              createHeader(PATHOGEN_NAME_1),
+              createBufferedReader("AA\nAA\nAA\nAA\nAA\nA")),
+          Arguments.of(
+              "PathogenMultiBlockMinLentgh",
+              createHeader(PATHOGEN_NAME_1),
+              createBufferedReader("AA\nAA\nAA\n" + createHeader(PATHOGEN_NAME_1) + "\nAA\nAA\nA")),
+          Arguments.of(
+              "PathogenDoesNotChangePathogenDefinition",
+              createHeader(PATHOGEN_NAME_1),
+              createBufferedReader(
+                  "AA\nAA\nAA\n" + createHeader(PATHOGEN_NAME_2) + "\nAA\nAA\nA")));
+    }
+
+    static Stream<Arguments> negativeExamples() {
       return Stream.of(
           Arguments.of(
               "PathogenToShort",
@@ -160,155 +247,100 @@ class FastAValidatorTest {
               createBufferedReader("AAAA\nAAA\nAAAA\nAAAAAA"),
               INVALID_FASTA_CONFIG_ERROR_MSG),
           Arguments.of(
-              "ToLongInFirstBlock",
-              ">pathogen=qwer",
-              createBufferedReader("AAAA\nAAA\nAAAA\nAAAAAA"),
-              errorForLineLength(5, PATHOGEN_NAME_2)),
-          Arguments.of(
-              "ToShortInFirstBlock",
-              ">pathogen=qwer",
-              createBufferedReader("AAAA\nAAA\nA\nAAAAA"),
-              errorForLineLength(5, PATHOGEN_NAME_2)),
-          Arguments.of(
-              "ToLongInSecondBlock",
-              ">pathogen=" + PATHOGEN_NAME_2,
-              createBufferedReader("AAAA\n>pathogen=" + PATHOGEN_NAME_2 + "\nAAAAAAAAAAA"),
-              errorForLineLength(4, PATHOGEN_NAME_2)),
-          Arguments.of(
-              "ToShortInSecondBlock",
-              ">pathogen=" + PATHOGEN_NAME_1,
-              createBufferedReader("AAAA\nAAA\nA\nAAAAA\n>pathogen=" + PATHOGEN_NAME_2 + "\nA"),
-              errorForLineLength(7, PATHOGEN_NAME_2)),
-          Arguments.of(
-              "ToManyN",
-              ">pathogen=" + PATHOGEN_NAME_2,
-              createBufferedReader("AA\nAA\nNNN\nNN"),
-              format(INVALID_FASTA_TO_MANY_N, 5, PATHOGEN_NAME_2, 0.5)),
-          Arguments.of(
-              "ToManyNInSecondBlock",
-              ">pathogen=" + PATHOGEN_NAME_2,
+              "NotTwoHeaders",
+              createHeader(PATHOGEN_NAME_2),
               createBufferedReader(
-                  "AAA\n>pathogen="
-                      + PATHOGEN_NAME_1
-                      + "\nAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAANNNNNNNNNNN"),
-              format(INVALID_FASTA_TO_MANY_N, 4, PATHOGEN_NAME_1, 0.1)));
+                  "AAAA\n" + createHeader(PATHOGEN_NAME_2) + "\n" + createHeader(PATHOGEN_NAME_2)),
+              DOUBLE_HEADER_ERROR_MESSAGE),
+          Arguments.of(
+              "PathogenOneLineMinLentgh",
+              createHeader(PATHOGEN_NAME_2),
+              createBufferedReader("A"),
+              INVALID_FASTA_TO_SHORT_MSG.formatted(PATHOGEN_NAME_2, 2, 1)),
+          Arguments.of(
+              "PathogenAtTheEndOfHeader",
+              createHeader(PATHOGEN_NAME_2, "Here can go what whant"),
+              createBufferedReader("A"),
+              INVALID_FASTA_TO_SHORT_MSG.formatted(PATHOGEN_NAME_2, 2, 1)),
+          Arguments.of(
+              "PathogenInTheMiddleOfHeader",
+              createHeader(PATHOGEN_NAME_2, "Here can go what whant", "and more"),
+              createBufferedReader("A"),
+              INVALID_FASTA_TO_SHORT_MSG.formatted(PATHOGEN_NAME_2, 2, 1)),
+          Arguments.of(
+              "PathogenOneLineMaxLentgh",
+              createHeader(PATHOGEN_NAME_2),
+              createBufferedReader("AAAAAAAAAAA"),
+              INVALID_FASTA_TO_LONG_MSG.formatted(PATHOGEN_NAME_2, 10, 11)),
+          Arguments.of(
+              "PathogenOneLineMaxNPercentage",
+              createHeader(PATHOGEN_NAME_2),
+              createBufferedReader("AAAANNNNNN"),
+              INVALID_FASTA_TO_MANY_N.formatted(PATHOGEN_NAME_2, 50.0, 60.0)),
+          Arguments.of(
+              "PathogenMultiBlockNPercentage",
+              createHeader(PATHOGEN_NAME_2),
+              createBufferedReader("AA\nNN\nNN\n" + createHeader(PATHOGEN_NAME_2) + "\nNN\nAA"),
+              INVALID_FASTA_TO_MANY_N.formatted(PATHOGEN_NAME_2, 50.0, 60.0)),
+          Arguments.of(
+              "PathogenMultiLineMinLentgh",
+              createHeader(PATHOGEN_NAME_1),
+              createBufferedReader("AA\nAA\nAA\nAA\nA\nA"),
+              INVALID_FASTA_TO_SHORT_MSG.formatted(PATHOGEN_NAME_1, 11, 10)),
+          Arguments.of(
+              "PathogenMultiBlockMinLentgh",
+              createHeader(PATHOGEN_NAME_1),
+              createBufferedReader("AA\nAA\nAA\n" + createHeader(PATHOGEN_NAME_1) + "\nAA\nAA"),
+              INVALID_FASTA_TO_SHORT_MSG.formatted(PATHOGEN_NAME_1, 11, 10)),
+          Arguments.of(
+              "PathogenDoesNotChangePathogenDefinition",
+              createHeader(PATHOGEN_NAME_2),
+              createBufferedReader("AA\nAA\nAA\n" + createHeader(PATHOGEN_NAME_1) + "\nAA\nAA\nA"),
+              INVALID_FASTA_TO_LONG_MSG.formatted(PATHOGEN_NAME_2, 10, 11)));
     }
 
-    private static String errorForLineLength(int lineNumber, String code) {
-      return format(
-          INVALID_FASTA_LINE_WRONG_LENGTH_ERROR_MSG,
-          lineNumber,
-          code,
-          specifications.findConfigByName(code).getShortest(),
-          specifications.findConfigByName(code).getLongest());
+    @SneakyThrows
+    @MethodSource("positiveExamples")
+    @ParameterizedTest(name = "{0}")
+    void shouldThrowNoException(String testName, String firstLine, BufferedReader br) {
+      assertDoesNotThrow(() -> underTest.validate(firstLine, br));
     }
 
-    @Nested
-    class StrictValidationFastAWithoutFastAOnlyRole {
-
-      static Stream<Arguments> shouldNotThrowException() {
-        return Stream.of(
-            Arguments.of(
-                "IfNoPathogenFound",
-                ">pathogen=notfound",
-                createBufferedReader("AAAA\nAAA\nAAAA\nAAAA")),
-            Arguments.of(
-                "IfLineHaveExactAllowedN",
-                ">pathogen=qwer",
-                createBufferedReader("AA\nAA\nNN\nNN")),
-            Arguments.of(
-                "IfManyNInNotDefined",
-                ">pathogen=qwer",
-                createBufferedReader("AA\nAA\nNN\nNN\n>pathogen=notExisting\nNNNNNN\nN")),
-            Arguments.of(
-                "IgnoreLengthIfPathogenOnlyInFirstBlock",
-                ">pathogen=qwer",
-                createBufferedReader("AAAAA\nAA\nAA\nA\n>pathogen=notExisting\nA\nAAAAAA")));
-      }
-
-      static Stream<Arguments> shouldThrowException() {
-        return StrictValidationFastA.violatesPathogenRuleExamples();
-      }
-
-      @ParameterizedTest(name = "{0}")
-      @MethodSource
-      @SneakyThrows
-      void shouldNotThrowException(String testName, String firstLine, BufferedReader br) {
-        assertDoesNotThrow(() -> underTest.validate(firstLine, br));
-      }
-
-      @ParameterizedTest(name = "{0}")
-      @MethodSource
-      @SneakyThrows
-      void shouldThrowException(
-          String testName, String firstLine, BufferedReader br, String expectedMessage) {
-        IgsServiceException ex =
-            assertThrows(IgsServiceException.class, () -> underTest.validate(firstLine, br));
-        assertThat(ex.getMessage()).isEqualTo(expectedMessage);
-      }
+    @SneakyThrows
+    @MethodSource("positiveExamples")
+    @ParameterizedTest(name = "{0}")
+    void shouldThrowNoExceptionWithFastAOnly(String testName, String firstLine, BufferedReader br) {
+      assertDoesNotThrow(() -> underTestFastAOnly.validate(firstLine, br));
     }
 
-    @Nested
-    class StrictValidationFastAWithFastAOnlyRole {
+    @SneakyThrows
+    @MethodSource("negativeExamples")
+    @ParameterizedTest(name = "{0}")
+    void shouldThrowExceptionIfInvalidPathogenFilesDelivered(
+        String testName, String firstLine, BufferedReader br, String expectedErrorMessage) {
+      Exception exception = assertThrows(Exception.class, () -> underTest.validate(firstLine, br));
+      assertThat(exception.getMessage()).isEqualTo(expectedErrorMessage);
+    }
 
-      static Stream<Arguments> shouldThrowExceptionForSequencesOkByNotFastAOnly() {
-        return Stream.of(
-            Arguments.of(
-                "PathogenMissingInFirstBlock",
-                ">NoPathogen",
-                createBufferedReader(
-                    "AAAA\nAAA\nAAAA\nAAAAAA\n>pathogen="
-                        + PATHOGEN_NAME_1
-                        + "\nAAAAA\nAAAAA\nAAAAA"),
-                MISSING_PATHOGEN_CODE_ERROR_MSG.formatted(6)),
-            Arguments.of(
-                "PathogenMissingInSecondBlock",
-                ">pathogen=" + PATHOGEN_NAME_1,
-                createBufferedReader("AAAA\nAAA\nAAAA\nAAAAAA\n>NoPathogen\nAAAAA\nAAAAA\nAAAAA"),
-                MISSING_PATHOGEN_CODE_ERROR_MSG.formatted(9)),
-            Arguments.of(
-                "IfPathogenUnknown",
-                ">pathogen=" + PATHOGEN_NAME_1,
-                createBufferedReader(
-                    "AAAA\nAAA\nAAAA\nAAAAAA\n>NoPathogen\nAAAAA\nAAAAA\nAAAAA\n>pathogen=notfound\nAAAA\nAAA\nAAAA\nAAAA"),
-                MISSING_PATHOGEN_CODE_ERROR_MSG.formatted(10)));
-      }
+    @SneakyThrows
+    @MethodSource("negativeExamples")
+    @ParameterizedTest(name = "{0}")
+    void shouldThrowExceptionWithFastAOnly(
+        String testName, String firstLine, BufferedReader br, String expectedErrorMessage) {
+      Exception exception =
+          assertThrows(Exception.class, () -> underTestFastAOnly.validate(firstLine, br));
+      assertThat(exception.getMessage()).isEqualTo(expectedErrorMessage);
+    }
 
-      static Stream<Arguments> shouldThrowExceptionWithFastAOnly() {
-        return StrictValidationFastA.violatesPathogenRuleExamples();
-      }
-
-      @Test
-      @SneakyThrows
-      void shouldValidateCorrectlyWithFastAOnly() {
-        String firstLine = ">HeresomeComment with spaces pathogen=" + PATHOGEN_NAME_1;
-        try (BufferedReader br =
-            createBufferedReader(
-                "AAAA\nAAAA\nAAAA\nAAAA\n>asdfpathogen=" + PATHOGEN_NAME_2 + "\nAAAAA\nAAA\nAA")) {
-          assertDoesNotThrow(() -> underTestFastAOnly.validate(firstLine, br));
-        }
-      }
-
-      @SneakyThrows
-      @MethodSource
-      @ParameterizedTest(name = "{0}")
-      void shouldThrowExceptionForSequencesOkByNotFastAOnly(
-          String testName, String firstLine, BufferedReader br, String expectedMessage) {
+    @Test
+    @SneakyThrows
+    void shouldThrowExceptionIfFastASenderWithoutPathogen() {
+      String firstLine = ">HeresomeComment with spaces";
+      try (BufferedReader br = createBufferedReader("AAAA\nAAAA\nAAAA\nAAAA")) {
         IgsServiceException ex =
             assertThrows(
                 IgsServiceException.class, () -> underTestFastAOnly.validate(firstLine, br));
-        assertThat(ex.getMessage()).isEqualTo(expectedMessage);
-      }
-
-      @SneakyThrows
-      @MethodSource
-      @ParameterizedTest(name = "{0}")
-      void shouldThrowExceptionWithFastAOnly(
-          String testName, String firstLine, BufferedReader br, String expectedMessage) {
-        IgsServiceException ex =
-            assertThrows(
-                IgsServiceException.class, () -> underTestFastAOnly.validate(firstLine, br));
-        assertThat(ex.getMessage()).isEqualTo(expectedMessage);
+        assertThat(ex.getMessage()).isEqualTo(MISSING_PATHOGEN_CODE_ERROR_MSG);
       }
     }
   }

@@ -27,10 +27,10 @@ package de.gematik.demis.igs.service.service;
  * #L%
  */
 
-import static de.gematik.demis.igs.service.parser.FhirParser.serializeResource;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -43,12 +43,12 @@ import de.gematik.demis.igs.service.service.fhir.FhirBundleOperationService;
 import de.gematik.demis.igs.service.service.fhirstorage.FhirStorageService;
 import de.gematik.demis.igs.service.service.igs.IgsTransactionIdGeneratorService;
 import de.gematik.demis.igs.service.service.validation.NotificationValidatorService;
+import de.gematik.demis.service.base.error.ServiceException;
 import de.gematik.demis.service.base.fhir.cleanup.ExtensionCleanupService;
-import java.util.List;
+import de.gematik.demis.service.base.fhir.validation.ProfileTypeValidationService;
 import java.util.Optional;
 import java.util.function.Consumer;
 import org.hl7.fhir.r4.model.Bundle;
-import org.hl7.fhir.r4.model.CanonicalType;
 import org.hl7.fhir.r4.model.Identifier;
 import org.hl7.fhir.r4.model.OperationOutcome;
 import org.hl7.fhir.r4.model.Parameters;
@@ -62,6 +62,7 @@ import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import util.BaseUtil;
 
@@ -82,6 +83,7 @@ class NotificationServiceTest {
   @Mock private ContextEnrichmentService contextEnrichmentService;
   @Mock private NotificationValidatorService notificationValidatorService;
   @Mock private ExtensionCleanupService extensionCleanupService;
+  @Mock private ProfileTypeValidationService profileTypeValidationService;
   @InjectMocks private NotificationService underTest;
   @Captor private ArgumentCaptor<Bundle> bundleCaptor;
 
@@ -151,12 +153,34 @@ class NotificationServiceTest {
   }
 
   @Test
-  void shouldThrowIgsServiceExceptionIfProfileNotSetCorrectly() {
-    Bundle bundle = testUtil.getDefaultBundle();
-    bundle.getMeta().setProfile(List.of(new CanonicalType("This_is_a_wrong_profile")));
-    String changedBundle = serializeResource(bundle, MEDIA_TYPE);
-    assertThrows(
-        IgsServiceException.class, () -> underTest.process(changedBundle, MEDIA_TYPE, TOKEN));
+  void shouldThrowServiceExceptionIfProfilePreCheckFails() {
+    final String notification = testUtil.getDefaultBundleAsString();
+    doThrow(
+            new ServiceException(
+                HttpStatus.UNPROCESSABLE_CONTENT,
+                "PROFILE_NOT_SUPPORTED",
+                "bundle profile not supported or missing (pre-check)."))
+        .when(profileTypeValidationService)
+        .preCheckProfile(notification);
+    assertThrows(ServiceException.class, () -> underTest.process(notification, MEDIA_TYPE, TOKEN));
+    verifyNoInteractions(fhirStorageService);
+  }
+
+  @Test
+  void shouldThrowServiceExceptionIfProfilePostCheckFails() {
+    final String notification = testUtil.getDefaultBundleAsString();
+    final Bundle bundle = testUtil.getDefaultBundle();
+    when(fhirBundleOperationService.parseBundleFromNotification(notification, MEDIA_TYPE))
+        .thenReturn(bundle);
+    doThrow(
+            new ServiceException(
+                HttpStatus.UNPROCESSABLE_CONTENT,
+                "PROFILE_NOT_SUPPORTED",
+                "bundle profile not supported (post-check)."))
+        .when(profileTypeValidationService)
+        .postCheckProfile(bundle);
+    assertThrows(ServiceException.class, () -> underTest.process(notification, MEDIA_TYPE, TOKEN));
+    verifyNoInteractions(fhirStorageService);
   }
 
   @Test

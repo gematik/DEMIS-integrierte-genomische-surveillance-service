@@ -501,7 +501,7 @@
     <dependency>
       <groupId>de.gematik.demis</groupId>
       <artifactId>service-base</artifactId>
-      <version>3.2.1</version>
+      <version>3.2.3</version>
       <licenses>
         <license>
           <name>EUPL-1.2</name>
@@ -513,7 +513,7 @@
     <dependency>
       <groupId>de.gematik.demis</groupId>
       <artifactId>spring-parent</artifactId>
-      <version>4.1.20</version>
+      <version>4.1.21</version>
       <licenses>
         <license>
           <name>EUPL-1.2</name>
@@ -1947,7 +1947,7 @@
     <dependency>
       <groupId>org.eclipse.jetty.ee10</groupId>
       <artifactId>jetty-ee10-servlet</artifactId>
-      <version>12.1.15</version>
+      <version>12.1.16</version>
       <licenses>
         <license>
           <name>EPL-2.0</name>
@@ -1966,7 +1966,7 @@
     <dependency>
       <groupId>org.eclipse.jetty.ee10</groupId>
       <artifactId>jetty-ee10-servlets</artifactId>
-      <version>12.1.15</version>
+      <version>12.1.16</version>
       <licenses>
         <license>
           <name>EPL-2.0</name>
@@ -1985,7 +1985,7 @@
     <dependency>
       <groupId>org.eclipse.jetty.ee10</groupId>
       <artifactId>jetty-ee10-webapp</artifactId>
-      <version>12.1.15</version>
+      <version>12.1.16</version>
       <licenses>
         <license>
           <name>EPL-2.0</name>
@@ -3144,7 +3144,7 @@
     <dependency>
       <groupId>org.webjars</groupId>
       <artifactId>swagger-ui</artifactId>
-      <version>5.35.1</version>
+      <version>5.36.0</version>
       <licenses>
         <license>
           <name>Apache-2.0</name>
